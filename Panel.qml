@@ -25,7 +25,8 @@ Ui.Panel {
     property bool instructions: false
     property bool confirmRemove: false
     property bool counted: false
-    // Text fields are writable only while the form is in front of the user; see GuardedField.
+    // Text fields accept typing only while the form is in front of the user. They are
+    // never writable to Qt itself; see GuardedField.
     readonly property bool formActive: opened && (editing || !snapshot.configured)
     property var pasteTarget: null
     property string chosenOutput: ""
@@ -57,7 +58,7 @@ Ui.Panel {
     }
 
     function pasteInto(field) {
-        if (!backend || !field || field.readOnly) return
+        if (!backend || !field || !field.active) return
         pasteTarget = field
         backend.readClipboard()
     }
@@ -66,13 +67,8 @@ Ui.Panel {
     function insertPasted(text) {
         var field = pasteTarget
         pasteTarget = null
-        if (!field || field.readOnly || !formActive) return
-        var start = Math.min(field.selectionStart, field.selectionEnd)
-        var end = Math.max(field.selectionStart, field.selectionEnd)
-        var room = field.maximumLength - (field.text.length - (end - start))
-        if (room <= 0) return
-        field.remove(start, end)
-        field.insert(start, String(text).slice(0, room))
+        if (!field || !field.active || !formActive) return
+        field.replaceSelection(text)
     }
 
     function save(enable) {
@@ -446,7 +442,7 @@ Ui.Panel {
                                     pasteAllowed: false
                                     text: "3389"
                                     maximumLength: 5
-                                    validator: IntValidator { bottom: 1; top: 65535 }
+                                    accepts: /[0-9]/
                                     inputMethodHints: Qt.ImhDigitsOnly
                                     Layout.preferredWidth: Style.space(110)
                                     Accessible.name: "RDP port"
@@ -518,28 +514,74 @@ Ui.Panel {
             }
         }
     }
-    // Qt's native paste reads the clipboard synchronously inside the shell process
-    // shared by every plugin, with no limit on size or time, so a hostile clipboard
-    // owner could stall the whole shell. Each native path is closed here: paste
-    // shortcuts, middle-click primary selection, and the context menu by mouse or
-    // Menu key. Fields that allow pasting ask the helper's bounded, out-of-process
-    // reader instead. Inactive fields are read-only because Qt also fetches the
-    // whole clipboard payload on every clipboard change, for any writable text
-    // input, just to decide whether pasting is possible.
+    // Qt reads the clipboard synchronously inside the shell process shared by every
+    // plugin, with no limit on size or time, so a hostile clipboard owner could
+    // stall the whole shell. Explicit paste is one way in: paste shortcuts,
+    // middle-click primary selection and the context menu are all closed here, and
+    // fields that allow pasting ask the helper's bounded, out-of-process reader
+    // instead. The other way in needs no paste at all: on every clipboard change Qt
+    // fetches the whole payload for any writable text input, just to decide whether
+    // pasting is possible (until qtdeclarative 6.12.1). A read-only input never
+    // makes that read on any Qt release, so these fields are never writable to Qt;
+    // keystrokes are applied through Model.replaceRange and Model.eraseRange.
     component GuardedField: Ui.TextField {
         id: guarded
         property bool active: false
         property bool pasteAllowed: true
+        // Characters this field takes, tested one at a time; null takes any.
+        property var accepts: null
         signal pasteRequested(var field)
-        readOnly: !active
+        readOnly: true
         ContextMenu.menu: null
+        // Qt never paints a caret in a read-only input, but it keeps cursorRectangle
+        // current as the cursor moves, so the field draws its own there.
+        Rectangle {
+            objectName: "caret"
+            x: guarded.cursorRectangle.x
+            y: guarded.cursorRectangle.y
+            width: 2
+            height: guarded.cursorRectangle.height
+            color: Commons.Color.foreground
+            visible: guarded.active && guarded.activeFocus
+        }
+
+        function adopt(result) {
+            if (!result) return
+            guarded.text = result.text
+            guarded.cursorPosition = result.cursor
+        }
+        function replaceSelection(fragment) {
+            guarded.adopt(Model.replaceRange(guarded.text, guarded.selectionStart, guarded.selectionEnd,
+                                             fragment, guarded.maximumLength, guarded.accepts))
+        }
+        function eraseSelection(forward) {
+            guarded.adopt(Model.eraseRange(guarded.text, guarded.selectionStart, guarded.selectionEnd, forward))
+        }
+
         Keys.onPressed: function(event) {
             if (event.matches(StandardKey.Paste)) {
                 event.accepted = true
-                if (guarded.pasteAllowed && !guarded.readOnly) guarded.pasteRequested(guarded)
+                if (guarded.pasteAllowed && guarded.active) guarded.pasteRequested(guarded)
             } else if (event.key === Qt.Key_Menu) {
                 event.accepted = true
+            } else if (!guarded.active) {
+                return
+            } else if (event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete) {
+                event.accepted = true
+                guarded.eraseSelection(event.key === Qt.Key_Delete)
+            } else if (event.matches(StandardKey.Cut)) {
+                event.accepted = true
+                // Copying writes the clipboard, which is harmless; Qt refuses it for passwords.
+                if (guarded.echoMode === TextInput.Normal && guarded.selectedText.length) {
+                    guarded.copy()
+                    guarded.eraseSelection(false)
+                }
+            } else if (Model.isTyped(event.text) && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))) {
+                event.accepted = true
+                guarded.replaceSelection(event.text)
             }
+            // Anything else (arrows, Home/End, selection, Tab, Enter, Escape) is
+            // left to Qt, which still navigates and selects in a read-only input.
         }
         MouseArea {
             anchors.fill: parent

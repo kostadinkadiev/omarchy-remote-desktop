@@ -83,12 +83,18 @@ paste. Every native path is closed on the plugin's text fields: paste shortcuts,
 middle-click primary selection, and the context menu by mouse or Menu key. The
 username and password fields instead ask the helper, which reads the clipboard
 with `wl-paste` in a child process killed past 1 KiB or one second; the worst
-case is a refused paste. Qt releases through at least 6.12.0 also fetch the full
-clipboard payload on every clipboard change, for any writable text input, to
-decide whether pasting is possible (fixed upstream in qtdeclarative `ef692a52`,
-cherry-picked as `bcbfae6`). The plugin's fields are therefore read-only except
-while the setup form is open in front of the user, which is the one window that
-remains on an unfixed Qt.
+case is a refused paste.
+
+Qt releases before 6.12.1 also fetch the full clipboard payload on every clipboard
+change, for any writable text input, to decide whether pasting is possible, with
+no paste involved (fixed upstream in qtdeclarative `ef692a52`, released in 6.12.1
+via `bcbfae6`). Both places that do so are skipped for read-only inputs in every
+Qt release, so the plugin's text fields are never writable to Qt, including while
+the setup form is open. The plugin applies typing itself: printable characters,
+Backspace, Delete and cut, with Qt's own cursor movement and selection. The cost
+is that input-method composition is unavailable in these fields, so dead keys and
+CJK input do not compose; usernames and ports are ASCII by validation, and
+generated passwords are too.
 
 ## Service lifecycle
 

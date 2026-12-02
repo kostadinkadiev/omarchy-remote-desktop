@@ -11,10 +11,11 @@
 | Backend local checks | Missing/empty secrets rejected; localhost listener; NLA selected; non-NLA negotiation rejected | Passed; no desktop session established |
 | Helper security/lifecycle | 57 tests, including real isolated stand-in processes and certificate persistence | Passed; not full RDP validation |
 | Disconnect action | Helper cycles only the owned unit, refuses when off/stopped/foreign, and never rewrites settings | Unit-tested; live client disconnect not yet verified |
-| UI | QML lint, 5 Qt test results, real Quickshell stdin transport, mock panel on Wayland | Passed on Omarchy 4.0.4 / Qt 6.11.2 |
+| UI | QML lint, 25 Qt test results, real Quickshell stdin transport, mock panel on Wayland | Passed on Omarchy 4.0.4 / Qt 6.12.0 |
 | Android Windows App | Owner reports successful connection, reconnect, input, rotation, clipboard, lock, wrong-password rejection and Tailscale/mobile-data tests on 2026-09-08; exact client version not recorded | User-tested; audio delay reported |
 | Windows RDP client | Owner reports successful Windows use on 2026-09-08; exact client/version and individual acceptance items not recorded | User-tested |
 | Clipboard paste defence | Native paste paths refused on every panel text field (Qt test on plain `TextInput`); helper reader cut off a flooding, a one-byte-dripping and a silent stand-in owner within its 1 KiB / 1 s budget; a real Wayland owner serving 50 MB refused in 0.14 s | Passed 2026-11-17 |
+| Clipboard availability read | Panel text fields are never writable to Qt, so Qt never fetches the payload to decide whether pasting is possible. On Qt 6.12.0, after a 32 MB clipboard change, a focused writable `TextInput` stalled the event loop 89, 118 and 112 ms and reported `canPaste`; read-only stayed at 6–8 ms with `canPaste` false in all six runs. Typing, cursor movement, Tab, the port's digit filter, the length limit and the caret verified on Omarchy's own text field | Passed 2026-12-02 |
 | Backend provenance | AUR `hypr-rdp` 0.1.8-1 is maintained by the upstream author; recipe fetches tag `v0.1.8` (commit `2c6be385`), SHA-256 `755903df…a3efa`, re-downloaded independently and matched | Verified 2026-11-17 |
 | Resource use | Previously pinned build (commit `0474d7c`, reports 0.1.5), live session, virtual display 2880x1800 scale 2 at 60 fps, Intel UHD 630, 16 cores: 3.5–4 % of one core with a mostly static desktop, 697 MB resident, 3.0 GB peak resident over 7 days. Upstream issue #109 (closed) reports about 1 GB leaked per connection when capture falls back to shared memory, a plausible cause of that peak. No memory or CPU ceiling is imposed on the backend. Not yet measured on 0.1.8 | Measured 2026-11-17 on the old build only |
 | Concurrent connections | TCP connections that never authenticate hold the server, and it never drops them (none closed within 90 s). Previously pinned build (`0474d7c`, reports 0.1.5): **one** such connection blocked a valid authentication-only login for the full 150 s measured. 0.1.8: one is tolerated, but **two** blocked a valid login (and 3, 4, 5, 6, 8, 10 and 50 did too). Anyone able to reach the port can therefore keep the owner out without credentials on either release. Upstream issues #78 and #66 (closed) and #124 (open) concern related behaviour. Reproduce with `tests/backend-smoke <binary> --live` | Pre-authentication denial of service, measured 2026-11-17; upstream |
@@ -61,7 +62,7 @@ report above is not an assertion that every item below was tested.
 - [ ] Install RDP backend installs the AUR package and Check again then reports compatible.
 - [ ] On a machine upgraded from 0.4 or earlier, Install RDP backend replaces `omarchy-remote-desktop-backend` rather than doing nothing.
 - [ ] A backend older than 0.1.8, lacking the interfaces, or reporting no readable version is refused with a message saying why.
-- [ ] No text field reads the clipboard in the shell; a hostile clipboard owner cannot stall it during paste.
+- [ ] No text field reads the clipboard in the shell; a hostile clipboard owner cannot stall it during paste or while a setup field has focus.
 - [ ] Idle peers that never authenticate cannot keep the owner from logging in. *(Fails upstream: one peer suffices on the old build, two on 0.1.8; see Concurrent connections.)*
 - [ ] Complete cleanup removes only plugin-owned service/configuration/secrets.
 

@@ -85,10 +85,18 @@ class ContractTests(unittest.TestCase):
         source = (ROOT / "Panel.qml").read_text()
         component = source[source.index("component GuardedField: Ui.TextField {"):]
         component = component[:component.index("\n    component ", 1)]
-        for defence in ("readOnly: !active", "ContextMenu.menu: null",
+        for defence in ("readOnly: true", "ContextMenu.menu: null",
                         "event.matches(StandardKey.Paste)", "event.accepted = true",
-                        "event.key === Qt.Key_Menu", "Qt.MiddleButton | Qt.RightButton"):
+                        "event.key === Qt.Key_Menu", "Qt.MiddleButton | Qt.RightButton",
+                        "Model.replaceRange(", "Model.eraseRange("):
             self.assertIn(defence, component)
+        # Qt fetches the whole clipboard payload on every clipboard change for any
+        # writable text input, so the field must never become writable to Qt: one
+        # constant readOnly, never bound to state, and no field overriding it.
+        self.assertEqual(re.findall(r"readOnly:[^\n]*", component), ["readOnly: true"])
+        self.assertNotIn("readOnly", source.replace(component, ""))
+        # Edits go through the guarded functions, never Qt's own editing calls.
+        self.assertNotRegex(source, r"\.(insert|remove)\(")
         # No raw native text input may bypass it.
         self.assertEqual(source.count("Ui.TextField {"), 1)
         self.assertNotIn("Ui.NumberField", source)
@@ -97,12 +105,22 @@ class ContractTests(unittest.TestCase):
             block = re.search(r"GuardedField\s*\{\s*id: " + name + r"\b(.*?)\n\s*\}", source, re.S)
             self.assertIsNotNone(block, name)
             self.assertIn("active: root.formActive", block.group(1))
-        self.assertIn("pasteAllowed: false", re.search(r"id: port\b.*?\n\s*\}", source, re.S).group(0))
+        port = re.search(r"id: port\b.*?\n\s*\}", source, re.S).group(0)
+        self.assertIn("pasteAllowed: false", port)
+        self.assertIn("accepts: /[0-9]/", port)
         # The Qt-level test exercises the same handler statements.
         mirror = (ROOT / "tests/qml/tst_pasteguard.qml").read_text()
         for statement in ("event.matches(StandardKey.Paste)", "event.key === Qt.Key_Menu",
-                          "Qt.MiddleButton | Qt.RightButton", "readOnly: !active"):
+                          "Qt.MiddleButton | Qt.RightButton", "readOnly: true",
+                          "Model.replaceRange(guarded.text, guarded.selectionStart, guarded.selectionEnd,",
+                          "Model.eraseRange(guarded.text, guarded.selectionStart, guarded.selectionEnd, forward)",
+                          "} else if (!guarded.active) {",
+                          "event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete",
+                          "Model.isTyped(event.text) && !(event.modifiers & (Qt.ControlModifier | Qt.MetaModifier))",
+                          "visible: guarded.active && guarded.activeFocus",
+                          "x: guarded.cursorRectangle.x"):
             self.assertIn(statement, mirror)
+            self.assertIn(statement, component)
 
     def test_clipboard_is_only_read_through_the_bounded_helper(self):
         service = (ROOT / "Service.qml").read_text()
